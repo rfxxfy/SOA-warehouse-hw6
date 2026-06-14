@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker images
+        run: docker-compose build wms-producer consumer cassandra-init kafka-init
+
+  unit-tests:
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Consumer unit tests
+        run: |
+          pip install -r consumer/requirements.txt
+          cd consumer && pytest tests/ -q
+      - name: Producer unit tests
+        run: |
+          pip install -r wms-producer/requirements.txt
+          cd wms-producer && pytest tests/ -q
+
+  integration-e2e-load:
+    runs-on: ubuntu-latest
+    needs: unit-tests
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Make scripts executable
+        run: chmod +x scripts/*.sh cassandra/init.sh
+
+      - name: Start stack
+        run: |
+          docker-compose up -d --build
+          bash scripts/wait_for_stack.sh
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependencies
+        run: pip install pytest requests
+
+      - name: Integration tests
+        env:
+          PRODUCER_URL: http://localhost:18082
+          CONSUMER_URL: http://localhost:18080
+        run: pytest tests/integration -q
+
+      - name: E2E tests
+        env:
+          PRODUCER_URL: http://localhost:18082
+          CONSUMER_URL: http://localhost:18080
+        run: |
+          pytest tests/e2e/test_system_e2e.py::test_health_endpoints -q
+          pytest tests/e2e/test_system_e2e.py::test_metrics_endpoints_expose_prometheus_metrics -q
+          bash scripts/e2e_test.sh
+
+      - name: Install k6
+        run: |
+          sudo gpg -k
+          sudo gpg --no-default-keyring --keyring /usr/share/keyrings/k6-archive-keyring.gpg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys C5AD17C747E3415A3642D57D77C6C491D6AC1D69
+          echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
+          sudo apt-get update
+          sudo apt-get install -y k6
+
+      - name: Load tests
+        env:
+          PRODUCER_URL: http://localhost:18082
+          CONSUMER_URL: http://localhost:18080
+        run: |
+          mkdir -p artifacts/load
+          k6 run --summary-export=artifacts/load/summary.json load/warehouse_load.js
+
+      - name: Metrics validation under load
+        env:
+          PROMETHEUS_URL: http://localhost:19090
+        run: |
+          bash scripts/collect_metrics.sh
+          bash scripts/verify_metrics.sh
+          bash scripts/verify_sli.sh
+
+      - name: Upload CI artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-artifacts
+          path: |
+            artifacts/
+            load/
+
+      - name: Show service logs on failure
+        if: failure()
+        run: docker-compose logs --no-color consumer wms-producer prometheus

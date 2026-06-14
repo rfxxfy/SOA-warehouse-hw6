@@ -3,3 +3,5 @@ cassandra-driver==3.29.1
 prometheus-client==0.20.0
 flask==3.0.3
 python-dateutil==2.9.0
+pytest==8.3.3
+requests==2.32.3

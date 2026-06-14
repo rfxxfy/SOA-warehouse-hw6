@@ -10,6 +10,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from cassandra_repository import CassandraRepository
 from dlq_publisher import DlqPublisher
 from event_processor import EventProcessor
+from http_metrics import register_http_metrics
 from kafka_consumer import WarehouseKafkaConsumer
 from metrics import (
     cassandra_write_errors_total,
@@ -20,6 +21,7 @@ from metrics import (
 )
 
 app = Flask(__name__)
+register_http_metrics(app)
 
 repository: CassandraRepository | None = None
 kafka_consumer: WarehouseKafkaConsumer | None = None

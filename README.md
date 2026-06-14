@@ -27,6 +27,7 @@ docker-compose up --build
 | WMS Producer API | http://localhost:18082/events |
 | Grafana | http://localhost:13000 (admin/admin) |
 | Prometheus | http://localhost:19090 |
+| Alertmanager | http://localhost:19093 |
 | Schema Registry | http://localhost:18081 |
 
 Автоматические E2E-тесты:
@@ -124,9 +125,102 @@ Keyspace `warehouse` с `NetworkTopologyStrategy`, `replication_factor = 3` в D
 ```bash
 docker exec cassandra-1 nodetool status
 docker stop cassandra-2
-curl -X POST http://localhost:8082/events -H "Content-Type: application/json" \
+curl -X POST http://localhost:18082/events -H "Content-Type: application/json" \
   -d '{"event_type":"PRODUCT_SHIPPED","event_id":"fail-1","product_id":"SKU-006","zone_id":"ZONE-A","quantity":50}'
 docker start cassandra-2
+```
+
+---
+
+# Домашнее задание №7 — CI/CD, Testing & Observability
+
+## CI Pipeline
+
+GitHub Actions: `.github/workflows/ci.yml`
+
+```
+build → unit tests → integration tests → E2E → load tests (k6) → metrics/SLI validation
+```
+
+Пайплайн запускается на push/PR и падает при любой ошибке.
+
+Локальный запуск тестов:
+
+```bash
+# Unit tests
+cd consumer && pip install -r requirements.txt && pytest tests/ -q
+cd ../wms-producer && pip install -r requirements.txt && pytest tests/ -q
+
+# Integration + E2E (нужен поднятый docker-compose)
+pip install pytest requests
+pytest tests/integration -q
+./scripts/e2e_test.sh
+
+# Load test
+k6 run load/warehouse_load.js
+
+# SLI / metrics validation
+bash scripts/verify_metrics.sh
+bash scripts/verify_sli.sh
+```
+
+## Метрики сервисов
+
+Каждый сервис экспортирует `/metrics`:
+
+| Метрика | Тип | Labels |
+|---------|-----|--------|
+| `http_requests_total` | Counter | method, endpoint, status |
+| `http_request_errors_total` | Counter | method, endpoint, error_type |
+| `http_request_duration_seconds` | Histogram | method, endpoint |
+
+Consumer дополнительно: `events_processed_total`, `consumer_lag`, `cassandra_write_errors_total`.
+
+Prometheus scrape: producer, consumer, kafka-exporter.
+
+## Grafana
+
+| Dashboard | Файл |
+|-----------|------|
+| Services (latency p50/p95/p99, errors, throughput) | `grafana/dashboards/warehouse-services.json` |
+| Infrastructure (Kafka lag, broker status, Cassandra errors) | `grafana/dashboards/warehouse-infrastructure.json` |
+
+## Alertmanager
+
+Alert rules: `prometheus/alerts.yml` — high error rate, high latency, consumer lag, service down, SLI availability breach.
+
+UI: http://localhost:19093
+
+Демонстрация firing: остановите consumer (`docker stop hw6-consumer-1`) — через 1–2 минуты алерт `ServiceDown` / `ConsumerUnhealthy` перейдёт в firing.
+
+## SLI / SLO
+
+| SLI | PromQL | SLO | Порог отказа |
+|-----|--------|-----|--------------|
+| API availability | `sum(rate(http_requests_total{status=~"2.."}[5m])) / sum(rate(http_requests_total[5m]))` | > 99.5% | < 95% |
+| HTTP latency p95 | `histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))` | < 500ms | > 1000ms |
+| Error rate | `sum(rate(http_request_errors_total[5m])) / sum(rate(http_requests_total[5m]))` | < 1% | > 5% |
+
+Проверка в CI: `scripts/verify_sli.sh` (запросы к Prometheus API, exit 1 при нарушении порога отказа).
+
+**Обоснование порогов:** producer — синхронный HTTP + Kafka publish; p95 < 500ms достижимо при 10 VU. Error rate < 1% — норма для валидных запросов; > 5% означает деградацию сервиса.
+
+## Load testing
+
+`load/warehouse_load.js` — k6, 10 VU, 30s, thresholds: error rate < 1%, p95 < 500ms.
+
+## Структура проекта (HW7)
+
+```
+├── .github/workflows/ci.yml
+├── consumer/tests/           # unit tests
+├── wms-producer/tests/       # unit tests
+├── tests/integration/        # producer → kafka → consumer → cassandra
+├── tests/e2e/                # health, metrics, shell E2E
+├── load/warehouse_load.js    # k6 load test
+├── scripts/verify_sli.sh
+├── scripts/verify_metrics.sh
+└── prometheus/alerts.yml + alertmanager.yml
 ```
 
 ## Структура проекта

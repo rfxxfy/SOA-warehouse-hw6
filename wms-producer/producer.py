@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 import os
 import threading
@@ -10,8 +12,12 @@ from confluent_kafka.schema_registry import SchemaRegistryClient
 from confluent_kafka.schema_registry.avro import AvroSerializer
 from confluent_kafka.serialization import MessageField, SerializationContext
 from flask import Flask, jsonify, request
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+
+from http_metrics import register_http_metrics
 
 app = Flask(__name__)
+register_http_metrics(app)
 
 WAREHOUSE_EVENT_SCHEMA = None
 serializer = None
@@ -76,6 +82,11 @@ def make_event(
     }
     event.update(fields)
     return event
+
+
+@app.route("/metrics")
+def metrics():
+    return generate_latest(), 200, {"Content-Type": CONTENT_TYPE_LATEST}
 
 
 @app.route("/health")

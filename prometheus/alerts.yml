@@ -1,11 +1,78 @@
 groups:
-  - name: warehouse-consumer
+  - name: warehouse-services
     rules:
+      - alert: HighErrorRate
+        expr: |
+          (
+            sum(rate(http_request_errors_total[5m]))
+            /
+            sum(rate(http_requests_total[5m]))
+          ) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+          service: warehouse
+        annotations:
+          summary: "High HTTP error rate"
+          description: "Error rate exceeded 5% for 2 minutes."
+
+      - alert: HighLatencyP95
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum(rate(http_request_duration_seconds_bucket[5m])) by (le)
+          ) > 1
+        for: 2m
+        labels:
+          severity: warning
+          service: warehouse
+        annotations:
+          summary: "High HTTP latency p95"
+          description: "p95 latency exceeded 1 second."
+
       - alert: WarehouseConsumerLagHigh
-        expr: max(consumer_lag) > 10
+        expr: max(consumer_lag) > 50
         for: 1m
         labels:
           severity: warning
+          service: warehouse-consumer
         annotations:
           summary: "Warehouse consumer lag is high"
-          description: "Consumer lag exceeded 10 messages for more than 1 minute."
+          description: "Consumer lag exceeded 50 messages."
+
+      - alert: ServiceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: warehouse
+        annotations:
+          summary: "Prometheus target is down"
+          description: "Service target {{ $labels.job }} is unreachable."
+
+      - alert: ConsumerUnhealthy
+        expr: avg(consumer_health_status) < 1
+        for: 1m
+        labels:
+          severity: critical
+          service: warehouse-consumer
+        annotations:
+          summary: "Warehouse consumer unhealthy"
+          description: "Consumer health status is below 1."
+
+  - name: warehouse-sli
+    rules:
+      - alert: SLIAvailabilityBreach
+        expr: |
+          (
+            sum(rate(http_requests_total{status=~"2.."}[5m]))
+            /
+            sum(rate(http_requests_total[5m]))
+          ) < 0.95
+        for: 2m
+        labels:
+          severity: critical
+          service: warehouse
+        annotations:
+          summary: "SLI availability breach"
+          description: "API availability dropped below 95%."

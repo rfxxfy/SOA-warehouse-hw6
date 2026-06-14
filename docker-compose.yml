@@ -181,11 +181,32 @@ services:
       retries: 10
       start_period: 30s
 
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.7.0
+    depends_on:
+      kafka:
+        condition: service_healthy
+    command:
+      - --kafka.server=kafka:29092
+    ports:
+      - "9308:9308"
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    ports:
+      - "19093:9093"
+    volumes:
+      - ./prometheus/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+
   prometheus:
     image: prom/prometheus:v2.53.0
     depends_on:
       consumer:
         condition: service_healthy
+      wms-producer:
+        condition: service_started
     ports:
       - "19090:9090"
     volumes:
