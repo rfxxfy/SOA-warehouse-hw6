@@ -1,0 +1,11 @@
+FROM confluentinc/cp-kafka:7.6.1
+
+USER root
+RUN yum install -y curl python3 && yum clean all
+
+WORKDIR /init
+COPY init-kafka.sh /init/init-kafka.sh
+COPY schemas/ /schemas/
+RUN chmod +x /init/init-kafka.sh
+
+ENTRYPOINT ["/init/init-kafka.sh"]

@@ -1,0 +1,11 @@
+groups:
+  - name: warehouse-consumer
+    rules:
+      - alert: WarehouseConsumerLagHigh
+        expr: max(consumer_lag) > 10
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Warehouse consumer lag is high"
+          description: "Consumer lag exceeded 10 messages for more than 1 minute."
